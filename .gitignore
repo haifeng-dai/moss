@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.tar
+uv.lock
