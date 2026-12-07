@@ -9,7 +9,7 @@ from peft.tuners.lora.layer import LoraLayer
 from safetensors.torch import load_file
 
 if TYPE_CHECKING:
-    from pipeline_moss_image import MOSSImagePipeline
+    from pipeline import MOSSImagePipeline
 
 repo_id = "axiomofmind/Moss-image-nsfw-uncensored-lora"
 base_model = "OpenMOSS-Team/MOSS-Image-SFT"  # Preferred; Base is also supported.
@@ -25,7 +25,7 @@ pipe = cast(
     "MOSSImagePipeline",
     DiffusionPipeline.from_pretrained(
         base_model,
-        custom_pipeline="pipeline_moss_image",
+        custom_pipeline="pipeline_moss_image",  # Module name in the Hub repository.
         trust_remote_code=True,
         torch_dtype={"default": torch.bfloat16, "vae": torch.float32},
     ),
