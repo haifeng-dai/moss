@@ -1,7 +1,7 @@
 [project]
 name = "moss"
 version = "0.1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.15.3"
 dependencies = [
     "diffusers",
     "comfy-kitchen>=0.2.41",
@@ -17,9 +17,9 @@ dependencies = [
 
 [tool.uv.sources]
 diffusers = { git = "https://github.com/huggingface/diffusers.git", rev = "7db8167bea15e9ee2db2dc23d0436ddfa6f719a8" }
-torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }]
+torch = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }]
 
 [[tool.uv.index]]
-name = "pytorch-cu126"
-url = "https://download.pytorch.org/whl/cu126"
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true
