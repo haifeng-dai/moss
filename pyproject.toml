@@ -1,7 +1,7 @@
 [project]
 name = "moss"
 version = "0.1.0"
-requires-python = ">=3.15.3"
+requires-python = ">=3.12"
 dependencies = [
     "diffusers",
     "comfy-kitchen>=0.2.41",
