@@ -4,16 +4,19 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "diffusers",
+    "comfy-kitchen>=0.2.41",
     "transformers",
     "accelerate",
     "huggingface_hub",
     "ipykernel",
     "ipywidgets",
     "peft",
+    "requests",
     "torch",
 ]
 
 [tool.uv.sources]
+diffusers = { git = "https://github.com/huggingface/diffusers.git", rev = "7db8167bea15e9ee2db2dc23d0436ddfa6f719a8" }
 torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }]
 
 [[tool.uv.index]]

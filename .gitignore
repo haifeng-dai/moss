@@ -8,3 +8,7 @@ __pycache__/
 *.webp
 *.tar
 uv.lock
+
+models/
+.hf_token
+.civitai_token

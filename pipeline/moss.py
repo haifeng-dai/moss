@@ -28,8 +28,8 @@ pipe("A cat", slg_layers=[24], slg_scale=3.0)
 首发版本默认配置： DiT 和文本编码器（text-encoder）的权重采用 bf16 格式；RoPE 频率以及相位/正弦/余弦值的计算在 fp32 精度下进行，随后将 RoPE 转换（cast）为与视频激活值（video activation）相同的数据类型。初始高斯噪声直接以 fp32 精度采样（即使在使用 bf16 权重的情况下也是如此）。CFG 和 Euler 潜空间更新过程采用 fp32 精度；VAE 解码默认也使用 fp32 精度。调度器（scheduler）偏移量（shift）默认设为 5.0。与原始 fp32 主分支（fp32-master）推理流程在数值上完全一致，并非本次发布的必要条件。
 """
 
+import json
 import math
-from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Literal, cast, overload
 
@@ -48,6 +48,7 @@ from diffusers.schedulers.scheduling_flow_match_euler_discrete import (
 from diffusers.utils.torch_utils import randn_tensor
 from torch import nn
 from torch.nn import functional as F
+from tqdm import tqdm
 from transformers import AutoModel, AutoTokenizer
 
 
@@ -637,11 +638,9 @@ class MOSSImagePipeline(DiffusionPipeline):
             latents = latents.to(device=device, dtype=torch.float32)
         self.scheduler.set_timesteps(num_inference_steps, device=device)
         num_steps = len(self.scheduler.timesteps)
-        # The iterable form of Diffusers' decorated progress_bar returns a tqdm iterator.
-        progress_bar = cast(
-            Callable[[torch.Tensor], Iterable[torch.Tensor]], self.progress_bar
-        )
-        for step_index, timestep in enumerate(progress_bar(self.scheduler.timesteps)):
+        for step_index, timestep in enumerate(
+            tqdm(self.scheduler.timesteps)
+        ):
             skip_active = slg_start <= step_index / num_steps < slg_stop
             # CFG must combine fp32 predictions, even when the DiT runs in bf16.
             # Converting only the combined velocity would preserve rounding errors.
@@ -694,3 +693,110 @@ class MOSSImagePipeline(DiffusionPipeline):
         # Diffusers' output annotation omits tensors used by 'pt' and 'latent'.
         # pyright: ignore[reportArgumentType]
         return ImagePipelineOutput(images=images)
+
+def load_tokenizer(local_files_only=False):
+    from huggingface_hub import snapshot_download
+    from transformers import AutoConfig, AutoTokenizer
+
+    snapshot = Path(
+        snapshot_download(
+            "OpenMOSS-Team/MOSS-Image-SFT",
+            allow_patterns=["tokenizer/*", "text_encoder/config.json"],
+            local_files_only=local_files_only,
+        )
+    )
+    config = AutoConfig.from_pretrained(
+        str(snapshot / "text_encoder"), local_files_only=local_files_only
+    )
+    return AutoTokenizer.from_pretrained(
+        str(snapshot / "tokenizer"), config=config, local_files_only=local_files_only
+    )
+
+
+def load_text_encoder(dtype, local_files_only=False):
+    from transformers import AutoModel
+
+    return AutoModel.from_pretrained(
+        "OpenMOSS-Team/MOSS-Image-SFT",
+        subfolder="text_encoder",
+        dtype=dtype,
+        low_cpu_mem_usage=True,
+        local_files_only=local_files_only,
+    ).eval()
+
+
+def load_generation_components(dtype, local_files_only=False):
+    import torch
+    from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
+
+    scheduler = MOSSImageScheduler.from_pretrained(
+        "OpenMOSS-Team/MOSS-Image-SFT",
+        subfolder="scheduler",
+        local_files_only=local_files_only,
+    )
+    transformer = MOSSImageTransformer.from_pretrained(
+        "OpenMOSS-Team/MOSS-Image-SFT",
+        subfolder="transformer",
+        torch_dtype=dtype,
+        low_cpu_mem_usage=True,
+        local_files_only=local_files_only,
+    ).eval()
+    vae = AutoencoderKLFlux2.from_pretrained(
+        "OpenMOSS-Team/MOSS-Image-SFT",
+        subfolder="vae",
+        torch_dtype=torch.float32,
+        low_cpu_mem_usage=True,
+        local_files_only=local_files_only,
+    ).eval()
+    return scheduler, transformer, vae
+
+
+def build_pipeline(scheduler, transformer, vae, tokenizer=None, text_encoder=None):
+    return MOSSImagePipeline(
+        scheduler=scheduler,
+        transformer=transformer,
+        vae=vae,
+        tokenizer=tokenizer,
+        text_encoder=text_encoder,
+    )
+
+
+def load_lora(transformer, scale, dtype, local_files_only=False):
+    from huggingface_hub import hf_hub_download
+    from peft import LoraConfig, inject_adapter_in_model, set_peft_model_state_dict
+    from peft.tuners.lora.layer import LoraLayer
+    from safetensors.torch import load_file
+
+    config_path = hf_hub_download(
+        repo_id="axiomofmind/Moss-image-nsfw-uncensored-lora",
+        filename="adapter_config.json",
+        local_files_only=local_files_only,
+    )
+    weights_path = hf_hub_download(
+        repo_id="axiomofmind/Moss-image-nsfw-uncensored-lora",
+        filename="pytorch_lora_weights.safetensors",
+        local_files_only=local_files_only,
+    )
+    with open(config_path, encoding="utf-8") as file:
+        config = json.load(file)
+
+    inject_adapter_in_model(
+        LoraConfig(
+            r=config["r"],
+            lora_alpha=config["lora_alpha"],
+            target_modules=config["target_modules"],
+        ),
+        transformer,
+    )
+    state = {
+        key.removeprefix("transformer."): value.to(dtype=dtype)
+        for key, value in load_file(weights_path, device="cpu").items()
+    }
+    _, unexpected = set_peft_model_state_dict(transformer, state)
+    if unexpected:
+        raise RuntimeError(f"Unexpected LoRA tensors: {unexpected[:5]}")
+
+    for layer in transformer.modules():
+        if isinstance(layer, LoraLayer):
+            layer.set_scale("default", scale)
+    return transformer
